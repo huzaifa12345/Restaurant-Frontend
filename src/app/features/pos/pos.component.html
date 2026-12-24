@@ -8,6 +8,9 @@
       @if (pendingOrders().length) {
         <span class="badge">{{ pendingOrders().length }}</span>
       }
+      @if (unpaidPendingOrders().length) {
+        <span class="badge unpaid-badge">{{ unpaidPendingOrders().length }} unpaid</span>
+      }
     </button>
   </div>
 
@@ -108,6 +111,38 @@
             </mat-select>
           </mat-form-field>
 
+          @if (isOnlinePayment()) {
+            <mat-form-field appearance="outline">
+              <mat-label>Account</mat-label>
+              <mat-select formControlName="paymentAccountId">
+                @for (account of onlineAccounts(); track account.id) {
+                  <mat-option [value]="account.id">{{ account.name }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Online amount</mat-label>
+              <input matInput type="number" formControlName="onlineAmount" min="0" step="0.01" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Paid by</mat-label>
+              <input matInput formControlName="payerName" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline">
+              <mat-label>Phone</mat-label>
+              <input matInput formControlName="payerPhone" />
+            </mat-form-field>
+
+            <mat-form-field appearance="outline" class="full">
+              <mat-label>Reference</mat-label>
+              <input matInput formControlName="paymentReference" />
+            </mat-form-field>
+
+          }
+
           <mat-form-field appearance="outline">
             <mat-label>Discount</mat-label>
             <input matInput type="number" formControlName="discount" min="0" step="0.01" />
@@ -130,9 +165,14 @@
             <input matInput formControlName="remarks" />
           </mat-form-field>
 
+          <mat-checkbox class="full paid-check" formControlName="paymentReceived">Payment received</mat-checkbox>
+
           <div class="totals">
             <div><span>Subtotal</span><strong>{{ subtotal() | number: '1.0-2' }}</strong></div>
             <div><span>Grand Total</span><strong class="grand">{{ grandTotal() | number: '1.0-2' }}</strong></div>
+            @if (splitHint(); as hint) {
+              <p class="cash-hint">{{ hint }}</p>
+            }
             @if (cashChangeHintText(); as hint) {
               <p class="cash-hint">{{ hint }}</p>
             }
@@ -154,19 +194,32 @@
       <div class="orders-header">
         <div>
           <h2>Open Orders</h2>
-          <p class="muted">Pending orders wait here. Done marks Completed; Print sends directly, Show opens the receipt.</p>
+          <p class="muted">Pending orders wait here. Mark Paid when money arrives. Done marks Completed.</p>
+          @if (unpaidPendingOrders().length) {
+            <p class="unpaid-summary">{{ unpaidPendingOrders().length }} unpaid · {{ unpaidPendingTotal() | number: '1.0-2' }} remaining</p>
+          }
         </div>
         <button mat-stroked-button type="button" (click)="reloadOrders()">Refresh</button>
       </div>
 
+      <div class="payment-filters">
+        <button type="button" class="chip" [class.active]="paymentFilter() === 'all'" (click)="paymentFilter.set('all')">All</button>
+        <button type="button" class="chip" [class.active]="paymentFilter() === 'unpaid'" (click)="paymentFilter.set('unpaid')">Unpaid</button>
+        <button type="button" class="chip" [class.active]="paymentFilter() === 'paid'" (click)="paymentFilter.set('paid')">Paid</button>
+      </div>
+
       <div class="orders-list">
-        @for (order of pendingOrders(); track order.id) {
-          <article class="order-card">
+        @for (order of visiblePendingOrders(); track order.id) {
+          <article class="order-card" [class.unpaid]="!isPaid(order)" [class.paid]="isPaid(order)">
             <div class="order-main">
               <strong>{{ order.orderNo }}</strong>
               <span>{{ order.createdAt | date: 'short' }}</span>
-              <span>{{ orderTypeLabel(order.orderType) }} · {{ paymentTypeLabel(order.paymentType) }}</span>
+              <span>{{ orderTypeLabel(order.orderType) }} · {{ paymentLine(order) }}</span>
+              <span class="pay-status" [class.paid]="isPaid(order) && changeDue(order) <= 0" [class.unpaid]="!isPaid(order)" [class.change]="changeDue(order) > 0">{{ paymentStatusLabel(order) }}</span>
               <span class="order-total">{{ order.grandTotal | number: '1.0-2' }} ({{ order.itemCount }} items)</span>
+              @if (amountPaid(order) > 0 && amountDue(order) > 0) {
+                <span class="muted">Paid {{ amountPaid(order) | number: '1.0-2' }} · Due {{ amountDue(order) | number: '1.0-2' }}</span>
+              }
             </div>
             <div class="order-items">
               @for (line of order.items ?? []; track line.name + line.quantity) {
@@ -184,9 +237,28 @@
                   (click)="openEditOrder(order)">
                   Edit
                 </button>
+                @if (amountDue(order) > 0) {
+                  <button
+                    mat-flat-button
+                    color="primary"
+                    type="button"
+                    [disabled]="actingOrderId() === order.id"
+                    (click)="markPaid(order)">
+                    Mark Paid
+                  </button>
+                }
+                @if (changeDue(order) > 0) {
+                  <button
+                    mat-flat-button
+                    color="primary"
+                    type="button"
+                    [disabled]="actingOrderId() === order.id"
+                    (click)="giveChange(order)">
+                    Change given
+                  </button>
+                }
                 <button
-                  mat-flat-button
-                  color="primary"
+                  mat-stroked-button
                   type="button"
                   [disabled]="actingOrderId() === order.id"
                   (click)="markDone(order)">
@@ -265,7 +337,7 @@
             </div>
           </article>
         } @empty {
-          <p class="muted">No pending orders.</p>
+          <p class="muted">{{ pendingOrders().length ? 'No orders match this payment filter.' : 'No pending orders.' }}</p>
         }
       </div>
 
@@ -274,13 +346,36 @@
       </div>
       <div class="orders-list">
         @for (order of recentOrders(); track order.id) {
-          <article class="order-card compact">
+          <article class="order-card compact" [class.unpaid]="order.orderStatus === OrderStatus.Completed && !isPaid(order)" [class.paid]="isPaid(order)">
             <div class="order-main">
               <strong>{{ order.orderNo }}</strong>
               <span>{{ orderStatusLabel(order.orderStatus) }} · {{ order.createdAt | date: 'short' }}</span>
+              <span>{{ paymentLine(order) }}</span>
+              @if (order.orderStatus === OrderStatus.Completed) {
+                <span class="pay-status" [class.paid]="isPaid(order) && changeDue(order) <= 0" [class.unpaid]="!isPaid(order)" [class.change]="changeDue(order) > 0">{{ paymentStatusLabel(order) }}</span>
+              }
               <span class="order-total">{{ order.grandTotal | number: '1.0-2' }}</span>
             </div>
             <div class="order-actions">
+              @if (canComplete() && order.orderStatus === OrderStatus.Completed && amountDue(order) > 0) {
+                <button
+                  mat-flat-button
+                  color="primary"
+                  type="button"
+                  [disabled]="actingOrderId() === order.id"
+                  (click)="markPaid(order)">
+                  Mark Paid
+                </button>
+              }
+              @if (canComplete() && order.orderStatus === OrderStatus.Completed && changeDue(order) > 0) {
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="actingOrderId() === order.id"
+                  (click)="giveChange(order)">
+                  Change given
+                </button>
+              }
               @if (order.orderStatus === OrderStatus.Completed) {
                 <button
                   mat-stroked-button
@@ -329,7 +424,7 @@
                 <div><span>Order</span><span>{{ inv.orderNo }}</span></div>
                 <div><span>Date</span><span>{{ inv.createdAt | date: 'yyyy-MM-dd HH:mm' }}</span></div>
                 <div><span>Type</span><span>{{ orderTypeLabel(inv.orderType) }}</span></div>
-                <div><span>Pay</span><span>{{ paymentTypeLabel(inv.paymentType) }}</span></div>
+                <div><span>Pay</span><span>{{ invoicePaymentLine(inv) }}</span></div>
               </div>
               <hr class="receipt-divider" />
               <div class="receipt-items">
@@ -351,6 +446,15 @@
                   <div><span>Delivery</span><span>{{ inv.deliveryCharges | number: '1.0-2' }}</span></div>
                 }
                 <div class="grand-row"><span>TOTAL ({{ inv.currency }})</span><span>{{ inv.grandTotal | number: '1.0-2' }}</span></div>
+                @if (inv.amountPaid > 0) {
+                  <div><span>Paid</span><span>{{ inv.amountPaid | number: '1.0-2' }}</span></div>
+                }
+                @if (inv.amountDue > 0) {
+                  <div><span>Due</span><span>{{ inv.amountDue | number: '1.0-2' }}</span></div>
+                }
+                @if (inv.changeDue > 0) {
+                  <div><span>Change</span><span>{{ inv.changeDue | number: '1.0-2' }}</span></div>
+                }
               </div>
               @if (inv.remarks) {
                 <p class="receipt-footer">{{ inv.remarks }}</p>
@@ -379,7 +483,16 @@
                 <div><span>Order</span><span>{{ inv.orderNo }}</span></div>
                 <div><span>Date</span><span>{{ inv.createdAt | date: 'yyyy-MM-dd HH:mm' }}</span></div>
                 <div><span>Type</span><span>{{ orderTypeLabel(inv.orderType) }}</span></div>
-                <div><span>Pay</span><span>{{ paymentTypeLabel(inv.paymentType) }}</span></div>
+                <div><span>Pay</span><span>{{ invoicePaymentLine(inv) }}</span></div>
+                @if (inv.payerName) {
+                  <div><span>Paid by</span><span>{{ inv.payerName }}</span></div>
+                }
+                @if (inv.payerPhone) {
+                  <div><span>Phone</span><span>{{ inv.payerPhone }}</span></div>
+                }
+                @if (inv.paymentReference) {
+                  <div><span>Ref</span><span>{{ inv.paymentReference }}</span></div>
+                }
               </div>
               <hr class="receipt-divider" />
               <div class="receipt-items">

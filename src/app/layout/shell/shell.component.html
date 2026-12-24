@@ -27,6 +27,7 @@
               }
               @if (canViewReports()) {
                 <a mat-list-item routerLink="/app/reports/sales" routerLinkActive="active">Sales Reports</a>
+                <a mat-list-item routerLink="/app/reports/collections" routerLinkActive="active">Collection Report</a>
               }
               @if (canUsePos()) {
                 <a mat-list-item routerLink="/app/pos" routerLinkActive="active">POS</a>
@@ -109,6 +110,7 @@
                 }
                 @if (canUpdateRestaurant()) {
                   <a mat-list-item routerLink="/app/restaurant" routerLinkActive="active">Restaurant Settings</a>
+                  <a mat-list-item routerLink="/app/payment-accounts" routerLinkActive="active">Payment Accounts</a>
                 }
               </div>
             }

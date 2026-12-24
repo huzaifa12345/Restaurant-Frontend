@@ -7,6 +7,8 @@ import {
   AttendanceReportDto,
   CategoryDto,
   CategoryRequest,
+  CollectionReportDto,
+  CollectionStatus,
   CreateOrderRequest,
   CreatePurchaseRequest,
   CreateRestaurantRequest,
@@ -31,6 +33,8 @@ import {
   OrderSummaryDto,
   OrderType,
   PagedResultDto,
+  PaymentAccountDto,
+  PaymentAccountRequest,
   PermissionDto,
   PurchaseDto,
   PurchaseReportRowDto,
@@ -275,6 +279,104 @@ export class ApiService {
 
   cancelOrder(id: string): Observable<void> {
     return this.http.post<void>(`${environment.apiUrl}/orders/${id}/cancel`, {});
+  }
+
+  markOrderPaid(id: string): Observable<OrderDto> {
+    return this.http.post<OrderDto>(`${environment.apiUrl}/orders/${id}/mark-paid`, {});
+  }
+
+  giveOrderChange(id: string): Observable<OrderDto> {
+    return this.http.post<OrderDto>(`${environment.apiUrl}/orders/${id}/give-change`, {});
+  }
+
+  receiveOrderPayment(id: string): Observable<OrderDto> {
+    return this.http.post<OrderDto>(`${environment.apiUrl}/orders/${id}/receive-payment`, {});
+  }
+
+  markOrderPaymentMissing(id: string): Observable<OrderDto> {
+    return this.http.post<OrderDto>(`${environment.apiUrl}/orders/${id}/mark-payment-missing`, {});
+  }
+
+  getPaymentAccounts(onlineOnly = false, activeOnly = true): Observable<PaymentAccountDto[]> {
+    const params = new HttpParams()
+      .set('onlineOnly', String(onlineOnly))
+      .set('activeOnly', String(activeOnly));
+    return this.http.get<PaymentAccountDto[]>(`${environment.apiUrl}/payment-accounts`, { params });
+  }
+
+  getPaymentAccountsManage(
+    query: { page?: number; pageSize?: number; name?: string | null; activeOnly?: boolean | null } = {}
+  ): Observable<PagedResultDto<PaymentAccountDto>> {
+    let params = new HttpParams()
+      .set('page', String(query.page ?? 1))
+      .set('pageSize', String(query.pageSize ?? 20));
+    if (query.name?.trim()) {
+      params = params.set('name', query.name.trim());
+    }
+    if (query.activeOnly != null) {
+      params = params.set('activeOnly', String(query.activeOnly));
+    }
+    return this.http.get<PagedResultDto<PaymentAccountDto>>(`${environment.apiUrl}/payment-accounts/manage`, {
+      params
+    });
+  }
+
+  createPaymentAccount(body: PaymentAccountRequest): Observable<PaymentAccountDto> {
+    return this.http.post<PaymentAccountDto>(`${environment.apiUrl}/payment-accounts`, body);
+  }
+
+  updatePaymentAccount(id: string, body: PaymentAccountRequest): Observable<PaymentAccountDto> {
+    return this.http.put<PaymentAccountDto>(`${environment.apiUrl}/payment-accounts/${id}`, body);
+  }
+
+  deletePaymentAccount(id: string): Observable<void> {
+    return this.http.delete<void>(`${environment.apiUrl}/payment-accounts/${id}`);
+  }
+
+  getCollectionReport(
+    from: string,
+    to: string,
+    useBusinessDay = false,
+    paymentAccountId?: string | null,
+    collectionStatus?: CollectionStatus | null
+  ): Observable<CollectionReportDto> {
+    let params = new HttpParams()
+      .set('from', from)
+      .set('to', to)
+      .set('useBusinessDay', String(useBusinessDay));
+    if (paymentAccountId) {
+      params = params.set('paymentAccountId', paymentAccountId);
+    }
+    if (collectionStatus != null) {
+      params = params.set('collectionStatus', String(collectionStatus));
+    }
+    return this.http.get<CollectionReportDto>(`${environment.apiUrl}/reports/collections`, { params });
+  }
+
+  downloadCollectionReportExport(
+    format: 'xlsx' | 'pdf',
+    from: string,
+    to: string,
+    useBusinessDay = false,
+    paymentAccountId?: string | null,
+    collectionStatus?: CollectionStatus | null
+  ): void {
+    let params = new HttpParams()
+      .set('from', from)
+      .set('to', to)
+      .set('format', format)
+      .set('useBusinessDay', String(useBusinessDay));
+    if (paymentAccountId) {
+      params = params.set('paymentAccountId', paymentAccountId);
+    }
+    if (collectionStatus != null) {
+      params = params.set('collectionStatus', String(collectionStatus));
+    }
+    this.downloadBlob(
+      `${environment.apiUrl}/reports/collections/export`,
+      params,
+      `collection-report.${format === 'pdf' ? 'pdf' : 'xlsx'}`
+    );
   }
 
   getSalesReport(from: string, to: string, useBusinessDay = false): Observable<SalesSummaryDto> {

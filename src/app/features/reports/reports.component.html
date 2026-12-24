@@ -96,6 +96,7 @@
                 <th>Date</th>
                 <th>Type</th>
                 <th>Payment</th>
+                <th>Paid</th>
                 <th>Status</th>
                 <th>Total</th>
                 <th>Items</th>
@@ -108,12 +109,13 @@
                   <td>{{ row.createdAt | date: 'medium' }}</td>
                   <td>{{ row.orderType }}</td>
                   <td>{{ row.paymentType }}</td>
+                  <td>{{ row.paymentStatus === 'Paid' || row.paymentStatus === 'Due' || row.paymentStatus === 'Refunded' ? row.paymentStatus : 'Unpaid' }}</td>
                   <td>{{ row.orderStatus }}</td>
                   <td>{{ row.grandTotal | number: '1.0-2' }}</td>
                   <td>{{ row.itemCount }}</td>
                 </tr>
               } @empty {
-                <tr><td colspan="7" class="muted">No orders in this range.</td></tr>
+                <tr><td colspan="8" class="muted">No orders in this range.</td></tr>
               }
             </tbody>
           </table>
@@ -225,6 +227,7 @@
                 <th>Order No</th>
                 <th>Date</th>
                 <th>Payment</th>
+                <th>Paid</th>
                 <th>Status</th>
                 <th>Total</th>
               </tr>
@@ -235,11 +238,12 @@
                   <td>{{ row.orderNo }}</td>
                   <td>{{ row.createdAt | date: 'medium' }}</td>
                   <td>{{ row.paymentType }}</td>
+                  <td>{{ row.paymentStatus === 'Paid' || row.paymentStatus === 'Due' || row.paymentStatus === 'Refunded' ? row.paymentStatus : 'Unpaid' }}</td>
                   <td>{{ row.orderStatus }}</td>
                   <td>{{ row.grandTotal | number: '1.0-2' }}</td>
                 </tr>
               } @empty {
-                <tr><td colspan="5" class="muted">No delivery orders in this range.</td></tr>
+                <tr><td colspan="6" class="muted">No delivery orders in this range.</td></tr>
               }
             </tbody>
           </table>

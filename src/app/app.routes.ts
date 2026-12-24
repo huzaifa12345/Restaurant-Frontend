@@ -41,6 +41,15 @@ export const routes: Routes = [
         data: { permissions: ['Reports.View'] }
       },
       {
+        path: 'reports/collections',
+        loadComponent: () =>
+          import('./features/collection-reports/collection-reports.component').then(
+            m => m.CollectionReportsComponent
+          ),
+        canActivate: [permissionGuard],
+        data: { permissions: ['Reports.View'] }
+      },
+      {
         path: 'reports/purchases',
         loadComponent: () =>
           import('./features/purchase-reports/purchase-reports.component').then(m => m.PurchaseReportsComponent),
@@ -163,6 +172,13 @@ export const routes: Routes = [
       {
         path: 'restaurant',
         component: RestaurantSettingsComponent,
+        canActivate: [permissionGuard],
+        data: { permissions: ['Restaurant.Update'] }
+      },
+      {
+        path: 'payment-accounts',
+        loadComponent: () =>
+          import('./features/payment-accounts/payment-accounts.component').then(m => m.PaymentAccountsComponent),
         canActivate: [permissionGuard],
         data: { permissions: ['Restaurant.Update'] }
       },
