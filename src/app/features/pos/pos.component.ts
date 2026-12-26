@@ -2,6 +2,7 @@ import { DatePipe, DecimalPipe } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -10,12 +11,14 @@ import { AuthService } from '../../core/services/auth.service';
 import { ApiService } from '../../core/services/api.service';
 import {
   CategoryDto,
+  CollectionStatus,
   CreateOrderRequest,
   InvoiceDto,
   MenuItemDto,
   OrderStatus,
   OrderSummaryDto,
   OrderType,
+  PaymentAccountDto,
   PaymentStatus,
   PaymentType
 } from '../../core/models/api.models';
@@ -47,6 +50,7 @@ interface BillingState {
     DecimalPipe,
     ReactiveFormsModule,
     MatButtonModule,
+    MatCheckboxModule,
     MatDialogModule,
     MatFormFieldModule,
     MatInputModule,
@@ -64,6 +68,8 @@ export class PosComponent implements OnInit {
   readonly OrderType = OrderType;
   readonly PaymentType = PaymentType;
   readonly OrderStatus = OrderStatus;
+  readonly CollectionStatus = CollectionStatus;
+  readonly PaymentStatus = PaymentStatus;
 
   readonly activeTab = signal<PosTab>('billing');
   readonly categories = signal<CategoryDto[]>([]);
@@ -79,6 +85,9 @@ export class PosComponent implements OnInit {
   readonly receiptCopy = signal<ReceiptCopy | null>(null);
   readonly silentPrint = signal(false);
   readonly orders = signal<OrderSummaryDto[]>([]);
+  readonly onlineAccounts = signal<PaymentAccountDto[]>([]);
+  readonly paymentType = signal<PaymentType>(PaymentType.Cash);
+  readonly onlineAmountInput = signal<string>('');
   readonly billing = signal<BillingState>({
     orderType: OrderType.DineIn,
     discount: 0,
@@ -90,9 +99,32 @@ export class PosComponent implements OnInit {
   readonly canComplete = computed(() => this.auth.hasPermission('Orders.Update'));
   readonly canCancel = computed(() => this.auth.hasPermission('Orders.Cancel'));
 
+  readonly paymentFilter = signal<'all' | 'unpaid' | 'paid'>('all');
+
   readonly pendingOrders = computed(() =>
     this.orders().filter(o => o.orderStatus === OrderStatus.Pending)
   );
+
+  readonly unpaidPendingOrders = computed(() =>
+    this.pendingOrders().filter(o => this.amountDue(o) > 0)
+  );
+
+  readonly unpaidPendingTotal = computed(() =>
+    this.unpaidPendingOrders().reduce((sum, order) => sum + this.amountDue(order), 0)
+  );
+
+  readonly visiblePendingOrders = computed(() => {
+    const filter = this.paymentFilter();
+    return this.pendingOrders().filter(order => {
+      if (filter === 'unpaid') {
+        return this.amountDue(order) > 0;
+      }
+      if (filter === 'paid') {
+        return this.amountDue(order) <= 0 && this.amountPaid(order) > 0;
+      }
+      return true;
+    });
+  });
 
   readonly recentOrders = computed(() =>
     this.orders()
@@ -107,6 +139,13 @@ export class PosComponent implements OnInit {
   readonly form = this.fb.nonNullable.group({
     orderType: [OrderType.DineIn, Validators.required],
     paymentType: [PaymentType.Cash, Validators.required],
+    paymentAccountId: [''],
+    onlineAmount: [''],
+    payerName: [''],
+    payerPhone: [''],
+    paymentReference: [''],
+    verifyLater: [false],
+    paymentReceived: [false],
     discount: [0, [Validators.required, Validators.min(0)]],
     tax: [0], // Tax UI commented out; always 0 for now
     deliveryCharges: [0, [Validators.required, Validators.min(0)]],
@@ -135,7 +174,29 @@ export class PosComponent implements OnInit {
       }));
   });
 
+  readonly isOnlinePayment = computed(() => this.paymentType() === PaymentType.Online);
+
+  readonly splitHint = computed(() => {
+    if (!this.isOnlinePayment()) {
+      return null;
+    }
+    const raw = this.onlineAmountInput().trim();
+    if (!raw) {
+      return null;
+    }
+    const online = Number(raw);
+    const total = this.grandTotal();
+    if (!Number.isFinite(online) || online <= 0) {
+      return null;
+    }
+    const cash = Math.max(0, Math.round((total - online) * 100) / 100);
+    return `Online ${online.toFixed(online % 1 === 0 ? 0 : 2)} + Cash ${cash.toFixed(cash % 1 === 0 ? 0 : 2)}`;
+  });
+
   readonly cashChangeHintText = computed(() => {
+    if (this.paymentType() !== PaymentType.Cash) {
+      return null;
+    }
     const hints = this.cashChangeHints();
     if (!hints.length) {
       return null;
@@ -159,6 +220,21 @@ export class PosComponent implements OnInit {
       this.syncBilling();
     });
     this.form.controls.deliveryCharges.disable({ emitEvent: false });
+    this.form.controls.paymentType.valueChanges.subscribe(type => {
+      this.paymentType.set(type);
+      if (type === PaymentType.Online) {
+        this.ensureDefaultOnlineAccount();
+      }
+    });
+    this.form.controls.onlineAmount.valueChanges.subscribe(value => this.onlineAmountInput.set(String(value ?? '')));
+
+    this.api.getPaymentAccounts(true, true).subscribe({
+      next: accounts => {
+        this.onlineAccounts.set(accounts);
+        this.ensureDefaultOnlineAccount();
+      },
+      error: () => this.onlineAccounts.set([])
+    });
 
     this.api.getCategories({ activeOnly: true, page: 1, pageSize: 100 }).subscribe({
       next: result => {
@@ -282,6 +358,97 @@ export class PosComponent implements OnInit {
     }
   }
 
+  paymentLine(order: {
+    paymentType: PaymentType;
+    paymentAccountName?: string | null;
+    onlineAmount?: number;
+    cashAmount?: number;
+  }): string {
+    if (order.paymentType === PaymentType.Online) {
+      const account = order.paymentAccountName || 'Online';
+      if ((order.cashAmount ?? 0) > 0) {
+        return `Online · ${account} ${order.onlineAmount ?? 0} + Cash ${order.cashAmount}`;
+      }
+      return `Online · ${account}`;
+    }
+    return this.paymentTypeLabel(order.paymentType);
+  }
+
+  invoicePaymentLine(inv: InvoiceDto): string {
+    return this.paymentLine(inv);
+  }
+
+  amountPaid(order: Pick<OrderSummaryDto, 'amountPaid' | 'paymentStatus' | 'grandTotal'>): number {
+    if (order.amountPaid != null) {
+      return order.amountPaid;
+    }
+    return order.paymentStatus === PaymentStatus.Paid ? order.grandTotal : 0;
+  }
+
+  amountDue(order: Pick<OrderSummaryDto, 'amountDue' | 'amountPaid' | 'paymentStatus' | 'grandTotal'>): number {
+    if (order.amountDue != null) {
+      return order.amountDue;
+    }
+    return Math.max(0, order.grandTotal - this.amountPaid(order));
+  }
+
+  changeDue(order: Pick<OrderSummaryDto, 'changeDue' | 'amountPaid' | 'paymentStatus' | 'grandTotal'>): number {
+    if (order.changeDue != null) {
+      return order.changeDue;
+    }
+    return Math.max(0, this.amountPaid(order) - order.grandTotal);
+  }
+
+  paymentStatusLabel(order: OrderSummaryDto): string {
+    const due = this.amountDue(order);
+    const change = this.changeDue(order);
+    if (due > 0 && this.amountPaid(order) > 0) {
+      return `Due ${due}`;
+    }
+    if (change > 0) {
+      return `Paid · Change ${change}`;
+    }
+    return due > 0 ? 'Unpaid' : 'Paid';
+  }
+
+  isPaid(order: OrderSummaryDto): boolean {
+    return this.amountDue(order) <= 0 && this.amountPaid(order) > 0;
+  }
+
+  collectionStatusLabel(status?: CollectionStatus): string {
+    switch (status) {
+      case CollectionStatus.Claimed:
+        return 'Claimed';
+      case CollectionStatus.Received:
+        return 'Received';
+      case CollectionStatus.Missing:
+        return 'Missing';
+      default:
+        return '';
+    }
+  }
+
+  private ensureDefaultOnlineAccount(): void {
+    const accounts = this.onlineAccounts();
+    const current = this.form.controls.paymentAccountId.value;
+    if (current && accounts.some(a => a.id === current)) {
+      return;
+    }
+    const preferred = accounts.find(a => a.isDefaultOnline) ?? accounts[0];
+    if (preferred) {
+      this.form.patchValue({ paymentAccountId: preferred.id }, { emitEvent: false });
+    }
+  }
+
+  private onlineAmountPayload(): number | null {
+    const raw = String(this.form.controls.onlineAmount.value ?? '').trim();
+    if (!raw) {
+      return null;
+    }
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+  }
+
   orderStatusLabel(status: OrderStatus): string {
     switch (status) {
       case OrderStatus.Completed:
@@ -305,14 +472,34 @@ export class PosComponent implements OnInit {
     }
 
     const value = this.form.getRawValue();
+    if (
+      value.paymentType === PaymentType.Online &&
+      !this.onlineAccounts().some(a => a.id === value.paymentAccountId)
+    ) {
+      this.error.set('Select an online payment account.');
+      return;
+    }
+
+    const onlineAmount = value.paymentType === PaymentType.Online ? this.onlineAmountPayload() : null;
+    if (onlineAmount != null && (onlineAmount <= 0 || onlineAmount > this.grandTotal())) {
+      this.error.set('Online amount must be greater than 0 and cannot exceed the bill total.');
+      return;
+    }
+
     const body: CreateOrderRequest = {
       orderType: value.orderType,
       paymentType: value.paymentType,
-      paymentStatus: PaymentStatus.Pending,
+      paymentStatus: value.paymentReceived ? PaymentStatus.Paid : PaymentStatus.Pending,
       discount: Number(value.discount || 0),
       tax: 0, // Tax UI commented out; always 0 for now
       deliveryCharges: value.orderType === OrderType.Delivery ? Number(value.deliveryCharges || 0) : 0,
       remarks: value.remarks || null,
+      paymentAccountId: value.paymentType === PaymentType.Online ? value.paymentAccountId || null : null,
+      onlineAmount,
+      payerName: value.paymentType === PaymentType.Online ? value.payerName.trim() || null : null,
+      payerPhone: value.paymentType === PaymentType.Online ? value.payerPhone.trim() || null : null,
+      paymentReference: value.paymentType === PaymentType.Online ? value.paymentReference.trim() || null : null,
+      verifyLater: value.paymentType === PaymentType.Online ? value.verifyLater : false,
       items: this.cart().map(line => ({
         menuItemId: line.menuItemId,
         quantity: line.quantity,
@@ -333,8 +520,17 @@ export class PosComponent implements OnInit {
           deliveryCharges: 0,
           remarks: '',
           orderType: OrderType.DineIn,
-          paymentType: PaymentType.Cash
+          paymentType: PaymentType.Cash,
+          paymentAccountId: '',
+          onlineAmount: '',
+          payerName: '',
+          payerPhone: '',
+          paymentReference: '',
+          verifyLater: false,
+          paymentReceived: false
         });
+        this.paymentType.set(PaymentType.Cash);
+        this.onlineAmountInput.set('');
         this.syncBilling();
         this.message.set(`Order ${order.orderNo} saved as Pending.`);
         this.reloadOrders();
@@ -367,6 +563,46 @@ export class PosComponent implements OnInit {
           this.reloadOrders();
         }
       });
+  }
+
+  markPaid(order: OrderSummaryDto): void {
+    if (!this.canComplete() || this.amountDue(order) <= 0 || order.orderStatus === OrderStatus.Cancelled) {
+      return;
+    }
+
+    this.actingOrderId.set(order.id);
+    this.error.set(null);
+    this.api.markOrderPaid(order.id).subscribe({
+      next: () => {
+        this.actingOrderId.set(null);
+        this.message.set(`Order ${order.orderNo} marked Paid.`);
+        this.reloadOrders();
+      },
+      error: (err: { error?: { detail?: string } }) => {
+        this.actingOrderId.set(null);
+        this.error.set(err?.error?.detail ?? 'Failed to mark order paid.');
+      }
+    });
+  }
+
+  giveChange(order: OrderSummaryDto): void {
+    if (!this.canComplete() || this.changeDue(order) <= 0 || order.orderStatus === OrderStatus.Cancelled) {
+      return;
+    }
+
+    this.actingOrderId.set(order.id);
+    this.error.set(null);
+    this.api.giveOrderChange(order.id).subscribe({
+      next: () => {
+        this.actingOrderId.set(null);
+        this.message.set(`Change given for ${order.orderNo}.`);
+        this.reloadOrders();
+      },
+      error: (err: { error?: { detail?: string } }) => {
+        this.actingOrderId.set(null);
+        this.error.set(err?.error?.detail ?? 'Failed to record change.');
+      }
+    });
   }
 
   markDone(order: OrderSummaryDto): void {
@@ -456,7 +692,7 @@ export class PosComponent implements OnInit {
   }
 
   reloadOrders(): void {
-    this.api.getOrders(40).subscribe({
+    this.api.getOrders(200).subscribe({
       next: orders => this.orders.set(orders),
       error: () => undefined
     });

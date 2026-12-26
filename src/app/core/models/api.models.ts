@@ -214,7 +214,40 @@ export enum PaymentType {
 export enum PaymentStatus {
   Pending = 1,
   Paid = 2,
-  Refunded = 3
+  Refunded = 3,
+  Partial = 4
+}
+
+export enum CollectionStatus {
+  Pending = 1,
+  Claimed = 2,
+  Received = 3,
+  Missing = 4
+}
+
+export enum PaymentAccountKind {
+  Cash = 1,
+  Card = 2,
+  Bank = 3,
+  Wallet = 4
+}
+
+export interface PaymentAccountDto {
+  id: string;
+  name: string;
+  kind: PaymentAccountKind;
+  isDefaultOnline: boolean;
+  isActive: boolean;
+  isSystem: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+}
+
+export interface PaymentAccountRequest {
+  name: string;
+  kind: PaymentAccountKind;
+  isDefaultOnline: boolean;
+  isActive: boolean;
 }
 
 export enum OrderStatus {
@@ -248,6 +281,18 @@ export interface OrderDto {
   orderType: OrderType;
   remarks?: string | null;
   createdAt: string;
+  paymentAccountId?: string | null;
+  paymentAccountName?: string | null;
+  onlineAmount: number;
+  cashAmount: number;
+  amountPaid: number;
+  amountDue: number;
+  changeDue: number;
+  payerName?: string | null;
+  payerPhone?: string | null;
+  paymentReference?: string | null;
+  verifyLater: boolean;
+  collectionStatus: CollectionStatus;
   items: OrderItemDto[];
 }
 
@@ -266,6 +311,14 @@ export interface OrderSummaryDto {
   orderStatus: OrderStatus;
   createdAt: string;
   itemCount: number;
+  paymentAccountId?: string | null;
+  paymentAccountName?: string | null;
+  onlineAmount?: number;
+  cashAmount?: number;
+  amountPaid?: number;
+  amountDue?: number;
+  changeDue?: number;
+  collectionStatus?: CollectionStatus;
   items?: OrderSummaryLineDto[];
 }
 
@@ -283,6 +336,12 @@ export interface CreateOrderRequest {
   tax: number;
   deliveryCharges: number;
   remarks?: string | null;
+  paymentAccountId?: string | null;
+  onlineAmount?: number | null;
+  payerName?: string | null;
+  payerPhone?: string | null;
+  paymentReference?: string | null;
+  verifyLater?: boolean;
   items: CreateOrderLineRequest[];
 }
 
@@ -320,6 +379,18 @@ export interface InvoiceDto {
   grandTotal: number;
   remarks?: string | null;
   currency: string;
+  paymentAccountId?: string | null;
+  paymentAccountName?: string | null;
+  onlineAmount: number;
+  cashAmount: number;
+  amountPaid: number;
+  amountDue: number;
+  changeDue: number;
+  payerName?: string | null;
+  payerPhone?: string | null;
+  paymentReference?: string | null;
+  verifyLater: boolean;
+  collectionStatus: CollectionStatus;
   items: InvoiceLineDto[];
 }
 
@@ -710,6 +781,47 @@ export interface AttendanceReportEmployeeRowDto {
   halfDayCount: number;
   absentCount: number;
   days: AttendanceReportDayCellDto[];
+}
+
+export interface CollectionAccountTotalDto {
+  paymentAccountId?: string | null;
+  accountName: string;
+  received: number;
+  claimed: number;
+  missing: number;
+  total: number;
+}
+
+export interface CollectionReportRowDto {
+  orderId: string;
+  orderNo: string;
+  createdAt: string;
+  paymentType: string;
+  paymentAccountName?: string | null;
+  grandTotal: number;
+  cashAmount: number;
+  onlineAmount: number;
+  collectionStatus: string;
+  paymentStatus: string;
+  payerName?: string | null;
+  payerPhone?: string | null;
+  paymentReference?: string | null;
+  verifyLater: boolean;
+}
+
+export interface CollectionReportDto {
+  from: string;
+  to: string;
+  useBusinessDay: boolean;
+  cashTotal: number;
+  cardTotal: number;
+  onlineReceivedTotal: number;
+  claimedOutstanding: number;
+  missingTotal: number;
+  unpaidTotal: number;
+  totalCollected: number;
+  accountTotals: CollectionAccountTotalDto[];
+  items: CollectionReportRowDto[];
 }
 
 export interface AttendanceReportDto {
